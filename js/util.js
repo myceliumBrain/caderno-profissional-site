@@ -80,6 +80,13 @@ export function diaExecucao(t) {
   return t.execucao || (t.criadoEm ? dataISO(new Date(t.criadoEm)) : null);
 }
 
+// Valor de <input type="datetime-local"> (hora local) a partir de uma data ISO.
+export function paraDataHoraLocal(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return `${dataISO(d)}T${horaISO(d)}`;
+}
+
 // "25/11/2026, 14:32"
 export function dataHora(iso) {
   if (!iso) return "";
@@ -89,7 +96,7 @@ export function dataHora(iso) {
 // As datas que acompanham um texto (tela de leitura e exportações).
 export function datasDoTexto(t) {
   const linhas = [];
-  if (t.tipo !== "diario" && diaExecucao(t)) linhas.push(["Dia de execução", dataLonga(diaExecucao(t))]);
+  if (t.tipo !== "diario" && diaExecucao(t)) linhas.push(["Dia de execução", dataLonga(diaExecucao(t)) + (t.execucaoHora ? `, ${t.execucaoHora}` : "")]);
   linhas.push(["Criado em", dataHora(t.criadoEm)], ["Editado em", dataHora(t.atualizadoEm)]);
   return linhas.filter(([, v]) => v);
 }

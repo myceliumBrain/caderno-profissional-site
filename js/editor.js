@@ -6,12 +6,13 @@
 // entrada do diário).
 
 import { esc, normalizarUrl, nomeDoLink } from "./util.js";
+import { icone } from "./icones.js";
 
 // Tags e atributos aceitos no conteúdo.
 const TAGS = ["p", "br", "h2", "h3", "strong", "b", "em", "i", "u", "small", "sub", "sup",
   "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "a", "blockquote", "hr", "span"];
 const ATRIBUTOS = ["href", "style", "class", "data-feito", "data-nova", "data-nota", "data-grupo",
-  "data-arquivo", "data-nome", "data-tipo", "data-tamanho", "colspan", "rowspan", "target", "rel"];
+  "data-arquivo", "data-nome", "data-tipo", "data-tamanho", "data-largura", "colspan", "rowspan", "target", "rel"];
 
 export function limparHtml(html) {
   if (!window.DOMPurify) return html || "";
@@ -59,8 +60,13 @@ export function normalizar(html) {
       div.replaceWith(p);
     }
   }
-  // atributos só de tela (repostos por prepararArquivos ao abrir)
+  // atributos e conteúdo só de tela (repostos por prepararArquivos ao abrir)
   tpl.content.querySelectorAll("span.arquivo, a").forEach((a) => { a.removeAttribute("contenteditable"); a.removeAttribute("title"); });
+  tpl.content.querySelectorAll("span.arquivo").forEach((a) => {
+    a.className = "arquivo";
+    a.removeAttribute("style");
+    a.textContent = a.dataset.nome || "arquivo";
+  });
   // texto solto no primeiro nível vira parágrafo
   for (const no of [...tpl.content.childNodes]) {
     if (no.nodeType === 3 && no.textContent.trim()) {
@@ -83,7 +89,7 @@ const sel = () => window.getSelection();
 const elementoDe = (no) => (no ? (no.nodeType === 1 ? no : no.parentElement) : null);
 
 function estaVazio(el) {
-  return !el.textContent.trim() && !el.querySelector("table, li, hr");
+  return !el.textContent.trim() && !el.querySelector("table, li, hr, span.arquivo");
 }
 
 function atualizarVazio(el) {
@@ -94,7 +100,7 @@ function atualizarVazio(el) {
 // Um anexo no meio do texto é um <span class="arquivo" data-arquivo="<nome>">
 // que não se edita por dentro (apaga-se inteiro, como uma letra). O envio e a
 // abertura ficam por conta do app (configurarArquivos).
-const ganchos = { anexar: null, abrir: null };
+const ganchos = { anexar: null, abrir: null, imagem: null };
 export function configurarArquivos(g) { Object.assign(ganchos, g); }
 
 const refDoAnexo = (span) => ({
@@ -108,15 +114,44 @@ function tamanhoCurto(n) {
   return `${(n / 1024 / 1024).toFixed(1).replace(".", ",")} MB`;
 }
 
+// Fotos e outras imagens aparecem no próprio texto (largura em % da linha,
+// guardada em data-largura); os demais arquivos, como uma etiqueta.
+export const ehImagem = (tipo) => /^image\/(png|jpe?g|gif|webp|bmp|avif|svg\+xml)$/i.test(tipo || "");
+export const LARGURA_PADRAO = 60;
+export const larguraDe = (span) => Math.min(100, Math.max(5, Number(span.dataset.largura) || LARGURA_PADRAO));
+
 export function htmlDoAnexo(ref) {
-  return `<span class="arquivo" data-arquivo="${esc(ref.hash)}" data-nome="${esc(ref.nome)}" data-tipo="${esc(ref.tipo)}" data-tamanho="${esc(ref.tamanho)}">📎 ${esc(ref.nome)}</span>`;
+  const largura = ehImagem(ref.tipo) ? ` data-largura="${LARGURA_PADRAO}"` : "";
+  return `<span class="arquivo" data-arquivo="${esc(ref.hash)}" data-nome="${esc(ref.nome)}" data-tipo="${esc(ref.tipo)}" data-tamanho="${esc(ref.tamanho)}"${largura}>${esc(ref.nome)}</span>`;
+}
+
+function prepararImagem(a, editavel) {
+  a.classList.add("imagem");
+  a.style.width = `${larguraDe(a)}%`;
+  a.title = editavel
+    ? `${a.dataset.nome || "imagem"} — arraste o canto para mudar o tamanho; duplo clique abre o original`
+    : `${a.dataset.nome || "imagem"} — clique para abrir o original`;
+  if (a.querySelector("img")) return;
+  a.textContent = "";
+  const img = document.createElement("img");
+  img.alt = a.dataset.nome || "imagem";
+  img.draggable = false;
+  const alca = document.createElement("span");
+  alca.className = "redimensionar";
+  alca.setAttribute("aria-hidden", "true");
+  a.append(img, alca);
+  const ref = refDoAnexo(a);
+  ganchos.imagem?.(ref).then((url) => { img.src = url; a.classList.add("carregada"); })
+    .catch(() => { a.classList.add("falhou"); img.alt = `${ref.nome} (não foi possível carregar)`; });
 }
 
 function prepararArquivos(raiz) {
   raiz.querySelectorAll("span.arquivo").forEach((a) => {
     a.contentEditable = "false";
+    if (ehImagem(a.dataset.tipo)) return prepararImagem(a, raiz.isContentEditable);
     const tam = tamanhoCurto(Number(a.dataset.tamanho));
     a.title = `${a.dataset.nome || "arquivo"}${tam ? ` · ${tam}` : ""} — clique para abrir`;
+    if (!a.querySelector("svg")) a.innerHTML = `${icone("clipe")} ${esc(a.dataset.nome || "arquivo")}`;
   });
   raiz.querySelectorAll("a[href]").forEach((a) => {
     a.target = "_blank";
@@ -125,7 +160,7 @@ function prepararArquivos(raiz) {
   });
 }
 
-// Botão 🔗: com texto selecionado, vira link; sem seleção, insere o link;
+// Botão Link: com texto selecionado, vira link; sem seleção, insere o link;
 // com o cursor num link, troca o endereço (vazio = tira o link).
 function alternarLink() {
   const s = sel();
@@ -166,7 +201,7 @@ function alternarLink() {
   prepararArquivos(editorAtivo);
 }
 
-// Botão 📎: escolhe arquivos, o app envia, e eles entram onde estava o cursor.
+// Botão Arquivo: escolhe arquivos, o app envia, e eles entram onde estava o cursor.
 function escolherArquivos() {
   if (!ganchos.anexar) return;
   const destino = editorAtivo;
@@ -290,10 +325,9 @@ function partesDaNota(span, raiz) {
 export function montarEditor(el, { html, editavel, placeholder, aoMudar }) {
   el.classList.add("rt", "documento");
   el.innerHTML = limparHtml(html);
-  prepararArquivos(el);
   el.dataset.placeholder = placeholder || "";
   el.spellcheck = true;
-  const definirEditavel = (sim) => { el.contentEditable = sim ? "true" : "false"; };
+  const definirEditavel = (sim) => { el.contentEditable = sim ? "true" : "false"; prepararArquivos(el); };
   definirEditavel(editavel);
   atualizarVazio(el);
 
@@ -355,6 +389,9 @@ export function montarEditor(el, { html, editavel, placeholder, aoMudar }) {
     const arq = e.target.closest?.("span.arquivo[data-arquivo]");
     if (arq && el.contains(arq)) {
       e.preventDefault();
+      if (e.target.closest(".redimensionar")) return;
+      // Imagem no modo Escrever: clique simples só seleciona (abre com duplo clique ou Ctrl+clique).
+      if (arq.classList.contains("imagem") && el.contentEditable === "true" && !(e.ctrlKey || e.metaKey)) return;
       ganchos.abrir?.(refDoAnexo(arq));
       return;
     }
@@ -366,6 +403,38 @@ export function montarEditor(el, { html, editavel, placeholder, aoMudar }) {
         if (url) window.open(url, "_blank", "noopener,noreferrer");
       }
     }
+  });
+  el.addEventListener("dblclick", (e) => {
+    const arq = e.target.closest?.("span.arquivo.imagem[data-arquivo]");
+    if (!arq || !el.contains(arq) || el.contentEditable !== "true" || e.target.closest(".redimensionar")) return;
+    e.preventDefault();
+    ganchos.abrir?.(refDoAnexo(arq));
+  });
+  // Imagem: arrastar a alça do canto muda a largura (em % da linha).
+  el.addEventListener("pointerdown", (e) => {
+    const alca = e.target.closest?.(".redimensionar");
+    if (!alca || el.contentEditable !== "true") return;
+    const img = alca.parentElement;
+    const bloco = img.parentElement.closest("p, li, td, th, h2, h3, blockquote") || el;
+    const base = bloco.getBoundingClientRect().width || el.getBoundingClientRect().width;
+    const inicioX = e.clientX;
+    const inicioL = img.getBoundingClientRect().width;
+    e.preventDefault();
+    try { alca.setPointerCapture(e.pointerId); } catch {}
+    img.classList.add("mudando");
+    const mover = (ev) => {
+      const pct = Math.round(Math.min(100, Math.max(5, ((inicioL + ev.clientX - inicioX) / base) * 100)));
+      img.dataset.largura = String(pct);
+      img.style.width = `${pct}%`;
+    };
+    const soltar = () => {
+      alca.removeEventListener("pointermove", mover);
+      img.classList.remove("mudando");
+      avisar();
+    };
+    alca.addEventListener("pointermove", mover);
+    alca.addEventListener("pointerup", soltar, { once: true });
+    alca.addEventListener("pointercancel", soltar, { once: true });
   });
   // Lista de passos: clicar na caixinha marca/desmarca (também no modo Ler).
   el.addEventListener("click", (e) => {
@@ -487,7 +556,7 @@ function alternarPassos() {
   }
 }
 
-// ── Botão "✱ Nota" ──
+// ── Botão "Nota" ──
 function alternarNota() {
   const s = sel();
   if (!s.rangeCount) return;
@@ -705,7 +774,7 @@ const BOTOES = [
   "|",
   { id: "lista", rotulo: "• Lista", titulo: "Lista com marcadores", acao: () => cmd("insertUnorderedList"), estado: "insertUnorderedList" },
   { id: "numerada", rotulo: "1. Lista", titulo: "Lista numerada", acao: () => cmd("insertOrderedList"), estado: "insertOrderedList" },
-  { id: "passos", rotulo: "☑ Passos", titulo: "Lista de passos com caixinha para marcar (ótimo para protocolos)", acao: alternarPassos },
+  { id: "passos", rotulo: "Passos", titulo: "Lista de passos com caixinha para marcar (ótimo para protocolos)", acao: alternarPassos },
   "|",
   { menu: "Tabela", titulo: "Inserir ou mudar uma tabela", itens: [
     { rotulo: "Nova tabela", acao: novaTabela },
@@ -718,11 +787,11 @@ const BOTOES = [
     { rotulo: "Remover tabela", naTabela: (c) => c.closest("table").remove(), perigo: true },
   ] },
   "|",
-  { id: "nota", rotulo: "✱ Nota", titulo: "Nota na margem para as palavras selecionadas (ex.: *, 2x, “repetido”). Com o cursor numa nota: editar ou apagar", acao: alternarNota },
-  { id: "caixa", rotulo: "▭ Caixa", titulo: "Põe as linhas selecionadas dentro de um bloco com bordas (ótimo para comentários). Clique de novo para tirar", acao: alternarCaixa },
+  { id: "nota", rotulo: "Nota", titulo: "Nota na margem para as palavras selecionadas (ex.: *, 2x, “repetido”). Com o cursor numa nota: editar ou apagar", acao: alternarNota },
+  { id: "caixa", rotulo: "Caixa", titulo: "Põe as linhas selecionadas dentro de um bloco com bordas (ótimo para comentários). Clique de novo para tirar", acao: alternarCaixa },
   "|",
-  { id: "link", rotulo: "🔗 Link", titulo: "Link para um site/artigo: selecione o texto (ou só clique para inserir). Com o cursor num link: trocar ou tirar", acao: alternarLink },
-  { id: "arquivo", rotulo: "📎 Arquivo", titulo: "Anexa arquivos (PDF de um artigo, foto…) no ponto onde está o cursor", acao: escolherArquivos },
+  { id: "link", rotulo: `${icone("link")} Link`, titulo: "Link para um site/artigo: selecione o texto (ou só clique para inserir). Com o cursor num link: trocar ou tirar", acao: alternarLink },
+  { id: "arquivo", rotulo: `${icone("clipe")} Arquivo / imagem`, titulo: "Anexa arquivos no ponto onde está o cursor. Fotos e imagens aparecem no texto (arraste o canto para mudar o tamanho); PDFs e outros viram uma etiqueta que abre com um clique", acao: escolherArquivos },
   "|",
   { menu: "Alinhamento", titulo: "Alinhar a linha (ou as linhas selecionadas)", itens: [
     { rotulo: "À esquerda", acao: () => cmd("justifyLeft") },

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>Caderno</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📓</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='18' y='8' width='64' height='84' rx='8' fill='%231f6f6b'/><rect x='30' y='8' width='6' height='84' fill='%23fff' opacity='.5'/></svg>">
   <script>try { document.documentElement.dataset.tema = localStorage.getItem("caderno.tema") === "escuro" ? "escuro" : "claro"; } catch (e) {}</script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,7 +25,7 @@
   <!-- Primeira configuração -->
   <section id="tela-config" class="tela tela-centro" hidden>
     <form class="cartao estreito" id="form-config" autocomplete="off">
-      <h1>📓 Caderno <span class="subtitulo">primeiro acesso</span></h1>
+      <h1>Caderno <span class="subtitulo">primeiro acesso</span></h1>
       <p class="suave">Cole um token de acesso pessoal do GitHub (fine-grained, restrito ao repositório <code id="nome-repo"></code>, com permissão <code>Contents: Read and write</code>; crie em <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a>) e escolha uma senha. O token e os seus textos ficam <strong>criptografados</strong> com essa senha.</p>
       <label>Token de acesso pessoal do GitHub<input name="token" type="password" placeholder="github_pat_…" required></label>
       <label>Escolha uma senha<input name="senha" type="password" minlength="10" required autocomplete="new-password">
@@ -39,7 +39,7 @@
   <!-- Código de recuperação (na criação e ao gerar um novo) -->
   <section id="tela-codigo" class="tela tela-centro" hidden>
     <div class="cartao">
-      <h1>🔑 Código de recuperação</h1>
+      <h1>Código de recuperação</h1>
       <p>Se você esquecer a senha, este código é <strong>a única forma</strong> de abrir o caderno. Anote no papel ou num gerenciador de senhas. Ele não será mostrado de novo.</p>
       <p class="codigo" id="codigo-valor"></p>
       <div class="acoes">
@@ -55,7 +55,7 @@
   <!-- Login -->
   <section id="tela-login" class="tela tela-centro" hidden>
     <form class="cartao estreito" id="form-login">
-      <h1>📓 Caderno</h1>
+      <h1>Caderno</h1>
       <p class="suave">Digite sua senha para continuar.</p>
       <label>Senha<input name="senha" type="password" required autofocus autocomplete="current-password"></label>
       <p class="erro" id="erro-login" hidden></p>
@@ -80,12 +80,12 @@
   <!-- Aplicativo -->
   <div id="app" class="tela" data-pagina="inicio" hidden>
     <header class="topo">
-      <button class="icone so-celular" id="abrir-gaveta" title="Cadernos">☰</button>
+      <button class="icone so-celular" id="abrir-gaveta" title="Cadernos" aria-label="Cadernos"><i data-ic="menu"></i></button>
       <button class="marca" id="ir-inicio" title="Voltar aos cadernos">Caderno</button>
       <button class="topo-lembretes" id="topo-lembretes" type="button" hidden></button>
       <span class="status" id="status"></span>
       <button class="botao pequeno" id="salvar" title="Salvar agora (Ctrl+S)">Salvar</button>
-      <button class="icone" id="abrir-config" title="Configurações">⚙</button>
+      <button class="icone" id="abrir-config" title="Configurações" aria-label="Configurações"><i data-ic="config"></i></button>
     </header>
 
     <div class="corpo-app">
@@ -96,10 +96,11 @@
           <button class="recolher" data-painel="pastas" title="Recolher">«</button>
         </div>
         <div class="painel-conteudo">
-          <button class="pasta" id="voltar-inicio">⌂ Início</button>
+          <button class="pasta" id="voltar-inicio"><span><i data-ic="casa"></i> Início</span></button>
           <input type="search" id="busca" placeholder="Buscar em tudo…">
           <nav id="lista-pastas"></nav>
           <button class="botao fantasma" id="nova-pasta">+ Novo caderno</button>
+          <button class="pasta historico" id="abrir-historico"></button>
           <button class="pasta lixeira" id="abrir-lixeira"></button>
         </div>
         <button class="trilho" data-painel="pastas" title="Mostrar os cadernos"><span>»</span><span class="trilho-rotulo">Cadernos</span></button>
@@ -127,13 +128,13 @@
   <dialog id="dialogo-config">
     <form method="dialog" class="dialogo-topo">
       <h2>Configurações</h2>
-      <button class="icone" value="fechar" title="Fechar">✕</button>
+      <button class="icone" value="fechar" title="Fechar" aria-label="Fechar"><i data-ic="fechar"></i></button>
     </form>
 
     <section>
       <h3>Aparência</h3>
       <span class="modos" role="group" aria-label="Tema" id="escolher-tema">
-        <button type="button" data-tema="claro">☀ Claro</button><button type="button" data-tema="escuro">☾ Escuro</button>
+        <button type="button" data-tema="claro"><i data-ic="sol"></i> Claro</button><button type="button" data-tema="escuro"><i data-ic="lua"></i> Escuro</button>
       </span>
     </section>
 

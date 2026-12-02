@@ -7,9 +7,10 @@ import { mesclarDados } from "./mesclar.js";
 import { CONFIG } from "./config.js";
 import {
   $, agora, novoId, esc, dataISO, horaISO, dataLonga, dataCurta, quando,
-  semAcento, textoDeHtml, plural, baixarArquivo, diaExecucao, datasDoTexto, normalizarUrl, nomeDoLink,
+  semAcento, textoDeHtml, plural, baixarArquivo, diaExecucao, datasDoTexto, normalizarUrl, nomeDoLink, dataHora, paraDataHoraLocal,
 } from "./util.js";
 import { montarEditor, montarBarra, markdownParaHtml, configurarArquivos } from "./editor.js";
+import { icone as ic, aplicarIcones } from "./icones.js";
 import { guardarArquivo, lerArquivo, citacoes, coletarLixo, ARQUIVO_MAX_MB } from "./arquivos.js";
 import { exportarPdf, exportarTxt, exportarDocx } from "./exportar.js";
 import { guardarRascunho, lerRascunho, apagarRascunho, guardarPosicao, lerPosicao } from "./rascunho.js";
@@ -25,6 +26,7 @@ import { guardarRascunho, lerRascunho, apagarRascunho, guardarPosicao, lerPosica
 // lixeira ganham o campo "naLixeira" (data) e podem ser restaurados.
 
 const LIXEIRA = "__lixeira";
+const HISTORICO = "__historico";
 const AUTOSALVAR_MS = 15000;        // envia ao GitHub 15 s depois da última alteração
 const RASCUNHO_MS = 600;            // cópia local cifrada quase imediata
 const NOVA_TENTATIVA_MS = 30000;    // sem internet: tenta de novo a cada 30 s
@@ -48,7 +50,8 @@ const estado = {
   salvando: false,
   salvarDeNovo: false,
   erro: "",
-  pagina: "inicio",     // inicio | pasta | lixeira | busca | texto
+  pagina: "inicio",     // inicio | pasta | lixeira | historico | busca | texto
+  historicoAno: null,
   pastaAtual: null,
   textoAtual: null,
   busca: "",
@@ -96,6 +99,42 @@ function avisar(msg, desfazer = null) {
 }
 
 // ---------------------------------------------------------------------------
+// Histórico anual
+// ---------------------------------------------------------------------------
+//
+// Na virada do ano, cada caderno do ano anterior vai para Histórico → <ano>
+// (continua acessível, só sai da entrada principal) e um caderno novo, vazio,
+// com o mesmo nome, surge para o ano novo. Os lembretes concluídos num ano
+// anterior também passam para o histórico daquele ano.
+
+const anoAtual = () => new Date().getFullYear();
+const anoDe = (iso) => (iso ? new Date(iso).getFullYear() : null);
+const arquivada = (p) => (p.ano || anoAtual()) < anoAtual();
+const lembreteArquivado = (l) => !!l.concluidoEm && anoDe(l.concluidoEm) < anoAtual();
+
+// Cria o caderno do ano novo para cada caderno que ficou no ano anterior. O id
+// do novo é derivado do antigo: dois aparelhos virando o ano juntos criam o
+// MESMO caderno (a mesclagem junta), nunca dois iguais. Devolve true se mudou.
+function virarAno(d) {
+  const ano = anoAtual();
+  let mudou = false;
+  const ids = new Set(d.pastas.map((p) => p.id));
+  for (const p of [...d.pastas]) {
+    if (p.naLixeira || !p.ano || p.ano >= ano || p.sucessor) continue;
+    const id = `${p.id}-${ano}`;
+    const t = agora();
+    p.sucessor = id;
+    p.atualizadoEm = t;
+    if (!ids.has(id) && !d.removidos?.[id]) {
+      d.pastas.push({ id, nome: p.nome, ano, anterior: p.id, criadoEm: t, atualizadoEm: t });
+      ids.add(id);
+    }
+    mudou = true;
+  }
+  return mudou;
+}
+
+// ---------------------------------------------------------------------------
 // Caderno: abrir, salvar e cópia local
 // ---------------------------------------------------------------------------
 
@@ -103,8 +142,8 @@ function dadosIniciais() {
   const t = agora();
   return {
     pastas: [
-      { id: novoId("pasta"), nome: "Protocolos do laboratório", criadoEm: t, atualizadoEm: t },
-      { id: novoId("pasta"), nome: "Revisão de literatura", criadoEm: t, atualizadoEm: t },
+      { id: novoId("pasta"), nome: "Protocolos do laboratório", ano: anoAtual(), criadoEm: t, atualizadoEm: t },
+      { id: novoId("pasta"), nome: "Revisão de literatura", ano: anoAtual(), criadoEm: t, atualizadoEm: t },
     ],
     textos: [],
     lembretes: [],
@@ -122,6 +161,13 @@ function migrar(d) {
   d.removidos ||= {};
   d.lembretes ||= [];
   d.pastasLembretes ||= [];
+  // Cada caderno pertence a um ano (o da criação, nos anteriores a esse campo).
+  for (const p of d.pastas) {
+    if (!p.ano) {
+      p.ano = (p.criadoEm && new Date(p.criadoEm).getFullYear()) || anoAtual();
+      mudou = true;
+    }
+  }
   for (const t of d.textos) {
     if (t.formato !== "html") {
       t.corpo = markdownParaHtml(t.corpo || "");
@@ -177,7 +223,7 @@ function mensagemDeErro(e) {
   if (e instanceof TypeError) {
     return "Sem conexão. Suas alterações estão guardadas neste navegador e serão enviadas quando a internet voltar.";
   }
-  return (e.message || String(e)) + (e instanceof ErroAcesso ? " Cole um novo token em ⚙ Configurações." : "");
+  return (e.message || String(e)) + (e instanceof ErroAcesso ? " Cole um novo token em Configurações." : "");
 }
 
 async function salvar() {
@@ -231,7 +277,7 @@ function atualizarStatus() {
   el.className = "status";
   el.title = "";
   if (estado.erro) {
-    el.textContent = `⚠ ${estado.erro}`;
+    el.textContent = `Erro: ${estado.erro}`;
     el.title = estado.erro;
     el.classList.add("erro");
   } else if (estado.salvando) {
@@ -283,6 +329,8 @@ async function abrirCaderno() {
     }
   }
 
+  if (virarAno(estado.dados)) estado.pendente = true;
+
   mostrarTela("app");
   atualizarStatus();
   retomarPosicao(recuperou);
@@ -299,7 +347,8 @@ async function abrirCaderno() {
 
 const pastaPorId = (id) => estado.dados.pastas.find((p) => p.id === id);
 const textoPorId = (id) => estado.dados.textos.find((t) => t.id === id);
-const pastasAtivas = () => estado.dados.pastas.filter((p) => !p.naLixeira);
+const pastasAtivas = () => estado.dados.pastas.filter((p) => !p.naLixeira && !arquivada(p));
+const pastasNoHistorico = () => estado.dados.pastas.filter((p) => !p.naLixeira && arquivada(p));
 const porEdicao = (a, b) => (b.atualizadoEm || "").localeCompare(a.atualizadoEm || "");
 const textoAtivo = (t) => !t.naLixeira && pastaPorId(t.pastaId) && !pastaPorId(t.pastaId).naLixeira;
 const textosDaPasta = (id) => estado.dados.textos.filter((t) => t.pastaId === id && !t.naLixeira).sort(porEdicao);
@@ -349,11 +398,11 @@ function metaDoTexto(t, comPasta = false) {
   const partes = [`editado ${quando(t.atualizadoEm)}`];
   if (t.tipo !== "diario" && diaExecucao(t)) partes.unshift(`executado ${dataCurta(diaExecucao(t))}`);
   if (t.tipo === "diario") partes.push(plural(entradasAtivas(t).length, "entrada", "entradas"));
-  if (comPasta) partes.push(`📓 ${pastaPorId(t.pastaId)?.nome || "?"}`);
+  if (comPasta) partes.push(`caderno ${pastaPorId(t.pastaId)?.nome || "?"}`);
   return partes.join(" · ");
 }
 
-const icone = (t) => (t.tipo === "diario" ? "📔" : "📄");
+const icone = (t) => ic(t.tipo === "diario" ? "diario" : "documento");
 
 // Setinha que abre "Editar" e "Lixeira".
 // itens: [{ rotulo, atributos, perigo }]
@@ -399,6 +448,7 @@ const AJUDA_TIPOS = "Texto pontual: um documento único (ex.: um protocolo).\nTe
 function salvarPosicao() {
   guardarPosicao({
     pagina: estado.pagina,
+    historicoAno: estado.historicoAno,
     pastaAtual: estado.pastaAtual,
     textoAtual: estado.textoAtual,
     rolagem: $("#principal")?.scrollTop || 0,
@@ -411,6 +461,7 @@ function retomarPosicao(forcar) {
   if (p && (forcar || recente)) {
     if (p.pagina === "texto" && p.textoAtual && textoPorId(p.textoAtual)) return abrirTexto(p.textoAtual, { rolagem: p.rolagem });
     if (p.pagina === "lixeira") return abrirLixeira();
+    if (p.pagina === "historico") return abrirHistorico(p.historicoAno);
     if (p.pagina === "pasta" && pastaPorId(p.pastaAtual) && !pastaPorId(p.pastaAtual).naLixeira) return abrirPasta(p.pastaAtual);
   }
   abrirInicio();
@@ -426,7 +477,7 @@ function irPara(pagina, rolagem = 0) {
   const app = $("#app");
   app.dataset.pagina = pagina;
   const t = textoPorId(estado.textoAtual);
-  const semLista = pagina === "inicio" || pagina === "lixeira" || (pagina === "texto" && t && !textoAtivo(t));
+  const semLista = pagina === "inicio" || pagina === "lixeira" || pagina === "historico" || (pagina === "texto" && t && !textoAtivo(t));
   app.dataset.lista = semLista ? "nao" : "sim";
   fecharGaveta();
   renderizarPaineis();
@@ -478,8 +529,17 @@ function buscar(q) {
   }
 }
 
+function abrirHistorico(ano = null) {
+  estado.pastaAtual = HISTORICO;
+  estado.textoAtual = null;
+  estado.historicoAno = ano || null;
+  limparBusca();
+  irPara("historico");
+}
+
 function voltar() {
   if (estado.pastaAtual === LIXEIRA) return abrirLixeira();
+  if (estado.pastaAtual === HISTORICO) return abrirHistorico(estado.historicoAno);
   if (pastaPorId(estado.pastaAtual)) return abrirPasta(estado.pastaAtual);
   abrirInicio();
 }
@@ -497,12 +557,16 @@ function renderizarPaineis() {
 
   $("#lista-pastas").innerHTML = pastasAtivas().map((p) => `
     <button class="pasta ${estado.pastaAtual === p.id && estado.pagina !== "busca" ? "ativa" : ""}" data-pasta="${esc(p.id)}">
-      <span>📓 ${esc(p.nome)}</span><span class="contagem">${textosDaPasta(p.id).length}</span>
+      <span>${ic("caderno")} ${esc(p.nome)}</span><span class="contagem">${textosDaPasta(p.id).length}</span>
     </button>`).join("");
   const n = totalNaLixeira();
   const lix = $("#abrir-lixeira");
-  lix.innerHTML = `<span>🗑 Lixeira</span><span class="contagem">${n || ""}</span>`;
+  lix.innerHTML = `<span>${ic("lixeira")} Lixeira</span><span class="contagem">${n || ""}</span>`;
   lix.classList.toggle("ativa", estado.pastaAtual === LIXEIRA);
+  const hist = $("#abrir-historico");
+  const nh = pastasNoHistorico().length;
+  hist.innerHTML = `<span>${ic("historico")} Histórico</span><span class="contagem">${nh || ""}</span>`;
+  hist.classList.toggle("ativa", estado.pastaAtual === HISTORICO);
   $("#voltar-inicio").classList.toggle("ativa", estado.pagina === "inicio");
 
   const pasta = pastaPorId(estado.pastaAtual);
@@ -532,6 +596,7 @@ function renderizarPrincipal() {
   switch (estado.pagina) {
     case "pasta": return paginaPasta(el);
     case "lixeira": return paginaLixeira(el);
+    case "historico": return paginaHistorico(el);
     case "busca": return paginaBusca(el);
     case "texto": return paginaTexto(el);
     default: return paginaInicio(el);
@@ -600,10 +665,14 @@ function paginaInicio(el) {
       <div class="grade-pastas">
         ${cartoes}
         <button class="cartao-pasta nova" data-acao="nova-pasta">
-          <span class="cartao-icone">＋</span><span class="cartao-nome">Novo caderno</span>
+          <span class="cartao-icone">${ic("mais")}</span><span class="cartao-nome">Novo caderno</span>
+        </button>
+        <button class="cartao-pasta historico" data-acao="abrir-historico">
+          <span class="cartao-icone">${ic("historico")}</span><span class="cartao-nome">Histórico</span>
+          <span class="cartao-meta">${anosDoHistorico().length ? plural(anosDoHistorico().length, "ano", "anos") : "vazio"}</span>
         </button>
         <button class="cartao-pasta lixeira" data-acao="abrir-lixeira">
-          <span class="cartao-icone">🗑</span><span class="cartao-nome">Lixeira</span>
+          <span class="cartao-icone">${ic("lixeira")}</span><span class="cartao-nome">Lixeira</span>
           <span class="cartao-meta">${n ? plural(n, "item", "itens") : "vazia"}</span>
         </button>
       </div>
@@ -710,7 +779,7 @@ async function enviarAnexo(arquivo) {
   return { id: novoId("arq"), ...(await guardarArquivo(ctxArquivos(), arquivo, citacoes(estado.dados).nomes)) };
 }
 
-// Botão 📎 do editor: envia e devolve as referências que entram no texto.
+// Botão Arquivo do editor: envia e devolve as referências que entram no texto.
 async function anexarNoTexto(arquivos) {
   if (!estado.github) { avisar("Sem conexão com o GitHub para enviar arquivos."); return []; }
   const grande = arquivos.find((f) => f.size > ARQUIVO_MAX_MB * 1024 * 1024);
@@ -774,6 +843,18 @@ async function migrarAnexosAntigos() {
     marcarAlterado();
     salvar();
   }
+}
+
+// Imagens no meio do texto: decifra uma vez e guarda o endereço local (blob:).
+const imagensCarregadas = new Map();
+function urlDaImagem(ref) {
+  const chave = ref.hash || ref.id;
+  if (!imagensCarregadas.has(chave)) {
+    const p = lerArquivo(ctxArquivos(), ref).then((bytes) => URL.createObjectURL(new Blob([bytes], { type: ref.tipo })));
+    p.catch(() => imagensCarregadas.delete(chave)); // sem internet: tenta de novo na próxima vez
+    imagensCarregadas.set(chave, p);
+  }
+  return imagensCarregadas.get(chave);
 }
 
 async function abrirAnexo(a) {
@@ -854,17 +935,17 @@ function formLembrete() {
       </label>` : ""}
       <div class="campo-fontes">
         <span class="rotulo-campo">Fontes</span>
-        ${(c.fontes || []).map((f, i) => `<span class="fonte-item">🔗 <span class="fonte-nome" title="${esc(f.url)}">${esc(nomeDaFonte(f))}</span><button type="button" data-tirar-fonte="${i}" title="Remover fonte" aria-label="Remover fonte">✕</button></span>`).join("")}
+        ${(c.fontes || []).map((f, i) => `<span class="fonte-item">${ic("link")} <span class="fonte-nome" title="${esc(f.url)}">${esc(nomeDaFonte(f))}</span><button type="button" data-tirar-fonte="${i}" title="Remover fonte" aria-label="Remover fonte">${ic("fechar")}</button></span>`).join("")}
         <div class="nova-fonte">
           <input name="fonteUrl" type="url" inputmode="url" placeholder="Link de uma fonte (site, artigo…)" aria-label="Link da fonte" value="${esc(c.fonteUrl || "")}">
           <input name="fonteTitulo" maxlength="120" placeholder="Nome (opcional)" aria-label="Nome da fonte" value="${esc(c.fonteTitulo || "")}">
-          <button class="botao pequeno" type="button" data-lem="add-fonte">🔗 Adicionar</button>
+          <button class="botao pequeno" type="button" data-lem="add-fonte">${ic("link")} Adicionar</button>
         </div>
       </div>
       <div class="campo-anexos">
-        ${anexos.map((a) => `<span class="anexo">📎 ${esc(a.nome)} <small>${tamanhoTexto(a.tamanho)}</small><button type="button" data-tirar-anexo="${esc(a.id)}" title="Remover anexo" aria-label="Remover ${esc(a.nome)}">✕</button></span>`).join("")}
-        ${lem.arquivos.map((f, i) => `<span class="anexo novo">📎 ${esc(f.name)} <small>${tamanhoTexto(f.size)}</small><button type="button" data-tirar-arquivo="${i}" title="Remover anexo" aria-label="Remover ${esc(f.name)}">✕</button></span>`).join("")}
-        <label class="botao pequeno anexar">📎 Anexar arquivos<input type="file" multiple hidden data-arquivos></label>
+        ${anexos.map((a) => `<span class="anexo">${ic("clipe")} ${esc(a.nome)} <small>${tamanhoTexto(a.tamanho)}</small><button type="button" data-tirar-anexo="${esc(a.id)}" title="Remover anexo" aria-label="Remover ${esc(a.nome)}">${ic("fechar")}</button></span>`).join("")}
+        ${lem.arquivos.map((f, i) => `<span class="anexo novo">${ic("clipe")} ${esc(f.name)} <small>${tamanhoTexto(f.size)}</small><button type="button" data-tirar-arquivo="${i}" title="Remover anexo" aria-label="Remover ${esc(f.name)}">${ic("fechar")}</button></span>`).join("")}
+        <label class="botao pequeno anexar">${ic("clipe")} Anexar arquivos<input type="file" multiple hidden data-arquivos></label>
       </div>
       ${lem.erro ? `<p class="erro-lembrete">${esc(lem.erro)}</p>` : ""}
       <div class="form-botoes">
@@ -917,7 +998,7 @@ const prazoDe = (l) => dataAtiva(l)?.data || null;
 const compararPrazos = (a, b) => (a && b ? a.localeCompare(b) : a ? -1 : b ? 1 : 0);
 const porPrazo = (a, b) => compararPrazos(prazoDe(a), prazoDe(b)) || (a.criadoEm || "").localeCompare(b.criadoEm || "");
 
-// Fechado, o lembrete mostra só título, data ativa e ✎; a setinha abaixo do
+// Fechado, o lembrete mostra só título, data ativa e o lápis (editar); a setinha abaixo do
 // título abre descrição, anexos, categoria e as duas datas.
 function itemLembrete(l, feito) {
   if (lem.editando === l.id) return `<li class="editando">${formLembrete()}</li>`;
@@ -935,19 +1016,19 @@ function itemLembrete(l, feito) {
         <span class="lembrete-texto">${al ? `<span class="marca-alerta nivel-${al.nivel}" title="${esc(`${al.tipo}: ${prazoTexto(al.dias)}`)}">${al.nivel === 2 ? "!!" : "!"}</span> ` : ""}${esc(l.texto)}</span>
         <div class="lembrete-acoes">
           ${ativa ? `<span class="data-ativa nivel-${ativa.nivel}" title="${esc(`${ativa.tipo === "limite" ? "Data limite para conclusão" : "Previsão de conclusão"}: ${dataCurta(ativa.data)} (${prazoTexto(diasAte(ativa.data))})`)}">${ativa.tipo === "limite" ? "limite" : "prev."} ${diaMes(ativa.data)}</span>` : ""}
-          <button class="editar-lembrete" type="button" data-editar="${esc(l.id)}" title="Editar" aria-label="Editar">✎</button>
+          <button class="editar-lembrete" type="button" data-editar="${esc(l.id)}" title="Editar" aria-label="Editar">${ic("editar")}</button>
           ${feito ? `<button class="excluir-lembrete" type="button" data-excluir="${esc(l.id)}" title="Excluir de vez (com os anexos)">Excluir</button>` : ""}
         </div>
       </div>
       <div class="lembrete-baixo">
         <button type="button" class="abrir-detalhes" data-detalhes="${esc(l.id)}" aria-expanded="${aberto}">
-          <span class="seta-detalhes">${aberto ? "▾" : "▸"}</span> ${rotulo}${nFontes ? ` · 🔗 ${nFontes}` : ""}${nAnexos ? ` · 📎 ${nAnexos}` : ""}
+          <span class="seta-detalhes">${aberto ? "▾" : "▸"}</span> ${rotulo}${nFontes ? ` · ${plural(nFontes, "fonte", "fontes")}` : ""}${nAnexos ? ` · ${plural(nAnexos, "anexo", "anexos")}` : ""}
         </button>
         ${aberto ? `
         <div class="lembrete-detalhes">
           ${l.descricao ? `<span class="lembrete-desc">${esc(l.descricao)}</span>` : ""}
-          ${nFontes ? `<span class="lembrete-fontes">${l.fontes.map((f) => `<a class="fonte" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" title="${esc(f.url)}">🔗 ${esc(nomeDaFonte(f))}</a>`).join("")}</span>` : ""}
-          ${nAnexos ? `<span class="lembrete-anexos">${l.anexos.map((a) => `<button type="button" class="anexo" data-anexo="${esc(a.id)}" data-de="${esc(l.id)}" title="Abrir ${esc(a.nome)}">📎 ${esc(a.nome)}</button>`).join("")}</span>` : ""}
+          ${nFontes ? `<span class="lembrete-fontes">${l.fontes.map((f) => `<a class="fonte" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" title="${esc(f.url)}">${ic("link")} ${esc(nomeDaFonte(f))}</a>`).join("")}</span>` : ""}
+          ${nAnexos ? `<span class="lembrete-anexos">${l.anexos.map((a) => `<button type="button" class="anexo" data-anexo="${esc(a.id)}" data-de="${esc(l.id)}" title="Abrir ${esc(a.nome)}">${ic("clipe")} ${esc(a.nome)}</button>`).join("")}</span>` : ""}
           <span class="lembrete-meta">${l.cor ? `<span class="etiqueta-cor cor-${l.cor}">${esc(rotuloCor(l.cor))}</span> ` : ""}${datasDoLembrete(l)} ${feito ? `concluído ${esc(quando(l.concluidoEm))}` : `criado ${esc(quando(l.criadoEm))}`}</span>
         </div>` : ""}
       </div>
@@ -1071,7 +1152,7 @@ function montarLembretes(caixa) {
   if (!pasta) lem.pasta = null;
   const daqui = d.lembretes.filter((l) => pastaDoLembrete(l, ids) === lem.pasta);
   const pendentes = daqui.filter((l) => !l.concluidoEm).sort(porPrazo);
-  const concluidos = daqui.filter((l) => l.concluidoEm)
+  const concluidos = daqui.filter((l) => l.concluidoEm && !lembreteArquivado(l))
     .sort((a, b) => b.concluidoEm.localeCompare(a.concluidoEm));
   const pendentesDa = (id) => d.lembretes.filter((l) => l.pasta === id && !l.concluidoEm).length;
   const prazoDaPasta = (id) => d.lembretes.filter((l) => l.pasta === id && !l.concluidoEm).map(prazoDe).filter(Boolean).sort()[0] || null;
@@ -1102,8 +1183,8 @@ function montarLembretes(caixa) {
         <button class="botao primario pequeno mais-lembrete" type="button" ${pasta ? `data-lem="novo-lembrete"` : `data-acao="abrir-menu"`} title="${pasta ? "Criar lembrete" : "Criar…"}" aria-label="${pasta ? "Criar lembrete" : "Criar"}" aria-expanded="false">+</button>
         ${pasta ? "" : `
         <div class="menu-barra direita menu-flutuante" hidden>
-          <button class="menu-item" type="button" data-lem="nova-pasta">📁 Criar pasta</button>
-          <button class="menu-item" type="button" data-lem="novo-lembrete">☑ Criar lembrete</button>
+          <button class="menu-item" type="button" data-lem="nova-pasta">${ic("pasta")} Criar pasta</button>
+          <button class="menu-item" type="button" data-lem="novo-lembrete">${ic("mais")} Criar lembrete</button>
         </div>`}
       </div>
     </div>
@@ -1111,7 +1192,7 @@ function montarLembretes(caixa) {
     ${pastas.length ? `<ul class="pastas-lembretes">${pastas.map((p) => {
       const n = pendentesDa(p.id);
       return `<li><button type="button" class="pasta-lembrete cor-${p.cor || "nenhuma"}" data-lem-pasta="${esc(p.id)}">
-        <span class="pasta-lembrete-icone">📁</span>
+        <span class="pasta-lembrete-icone">${ic("pasta")}</span>
         <span class="pasta-lembrete-nome">${esc(p.nome)}</span>
         ${p.cor ? `<span class="etiqueta-cor cor-${p.cor}">${esc(rotuloCor(p.cor))}</span>` : ""}
         <span class="pasta-lembrete-n">${n || ""}</span>
@@ -1314,12 +1395,12 @@ function montarLembretes(caixa) {
         Object.assign(lem, { editandoPasta: pasta.id, focar: true, campos: { nome: pasta.nome, cor: pasta.cor || "" } });
         break;
       case "excluir-pasta": {
-        const dentro = d.lembretes.filter((l) => l.pasta === pasta.id);
+        const dentro = d.lembretes.filter((l) => l.pasta === pasta.id && !lembreteArquivado(l)); // os do histórico ficam
         const anexos = dentro.flatMap((l) => (l.anexos || []).map((a) => a.id));
         if (!confirm(`Excluir de vez a pasta “${pasta.nome}”${dentro.length ? ` e ${plural(dentro.length, "lembrete", "lembretes")} dentro dela` : ""}${anexos.length ? ` (com ${plural(anexos.length, "anexo", "anexos")})` : ""}?`)) return;
         const t = agora();
         for (const l of dentro) d.removidos[l.id] = t;
-        d.lembretes = d.lembretes.filter((l) => l.pasta !== pasta.id);
+        d.lembretes = d.lembretes.filter((l) => !dentro.includes(l));
         d.pastasLembretes = d.pastasLembretes.filter((p) => p.id !== pasta.id);
         d.removidos[pasta.id] = t;
         fecharForms();
@@ -1364,8 +1445,9 @@ function paginaPasta(el) {
   el.innerHTML = `
     <div class="pagina">
       <div class="pagina-topo">
-        <div class="titulo-pasta"><h1>📓 ${esc(p.nome)}</h1>${menuAcoes("renomear-pasta", "pasta-lixeira")}</div>
+        <div class="titulo-pasta"><h1>${esc(p.nome)}</h1>${menuAcoes("renomear-pasta", "pasta-lixeira")}</div>
       </div>
+      ${arquivada(p) ? `<p class="dica no-historico">${ic("historico")} Caderno de ${p.ano}, guardado no <button type="button" class="link" data-ano="${p.ano}">Histórico → ${p.ano}</button>. Continua podendo ser lido e editado.</p>` : ""}
       <div class="acoes novo">
         <button class="botao primario" data-acao="novo-texto">+ Novo texto pontual</button>
         <button class="botao" data-acao="novo-diario">+ Novo texto contínuo</button>
@@ -1385,6 +1467,67 @@ function paginaBusca(el) {
     </div>`;
 }
 
+// ── Histórico: Histórico → <ano> → cadernos e lembretes concluídos daquele ano ──
+
+function anosDoHistorico() {
+  const anos = new Set(pastasNoHistorico().map((p) => p.ano));
+  for (const l of estado.dados.lembretes) if (lembreteArquivado(l)) anos.add(anoDe(l.concluidoEm));
+  return [...anos].sort((a, b) => b - a);
+}
+
+function paginaHistorico(el) {
+  const anos = anosDoHistorico();
+  const ano = estado.historicoAno && anos.includes(estado.historicoAno) ? estado.historicoAno : null;
+  if (!ano) {
+    el.innerHTML = `
+      <div class="pagina">
+        <div class="pagina-topo"><h1>Histórico</h1></div>
+        <p class="dica">Na virada do ano, os cadernos do ano anterior e os lembretes concluídos nele vêm para cá, numa pasta por ano. Tudo continua acessível; só deixa de aparecer na entrada principal (lá surge um caderno novo, vazio, com o mesmo nome).</p>
+        ${anos.length ? `<div class="grade-pastas">${anos.map((a) => {
+          const nc = pastasNoHistorico().filter((p) => p.ano === a).length;
+          const nl = estado.dados.lembretes.filter((l) => lembreteArquivado(l) && anoDe(l.concluidoEm) === a).length;
+          return `<button class="cartao-pasta ano" data-ano="${a}">
+            <span class="cartao-icone">${ic("pasta")}</span><span class="cartao-nome">${a}</span>
+            <span class="cartao-meta">${[nc && plural(nc, "caderno", "cadernos"), nl && plural(nl, "lembrete", "lembretes")].filter(Boolean).join(" · ")}</span>
+          </button>`;
+        }).join("")}</div>` : `<p class="vazio">Ainda não há nada no histórico.</p>`}
+      </div>`;
+    return;
+  }
+  const cadernos = pastasNoHistorico().filter((p) => p.ano === ano).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  const lembretes = estado.dados.lembretes.filter((l) => lembreteArquivado(l) && anoDe(l.concluidoEm) === ano)
+    .sort((a, b) => b.concluidoEm.localeCompare(a.concluidoEm));
+  const nomePasta = (id) => estado.dados.pastasLembretes.find((p) => p.id === id)?.nome;
+  el.innerHTML = `
+    <div class="pagina">
+      <div class="pagina-topo"><h1><button type="button" class="link titulo-link" data-acao="abrir-historico">Histórico</button> → ${ano}</h1></div>
+      <h2>Cadernos</h2>
+      ${cadernos.length ? `<div class="grade-pastas">${cadernos.map((p) => {
+        const n = textosDaPasta(p.id).length;
+        return `<button class="cartao-pasta" data-pasta="${esc(p.id)}">
+          <span class="cartao-nome">${esc(p.nome)}</span>
+          <span class="cartao-meta">${plural(n, "texto", "textos")}</span>
+        </button>`;
+      }).join("")}</div>` : `<p class="vazio">Nenhum caderno de ${ano}.</p>`}
+      <h2>Lembretes concluídos</h2>
+      ${lembretes.length ? `<ul class="lista-historico">${lembretes.map((l) => `
+        <li class="${l.cor ? `cor-${l.cor}` : ""}">
+          <div class="hist-linha">
+            <strong>${esc(l.texto)}</strong>
+            <button type="button" class="botao pequeno" data-hist-reabrir="${esc(l.id)}" title="Voltar para os lembretes pendentes">Reabrir</button>
+          </div>
+          <span class="item-meta">${[
+            l.cor && rotuloCor(l.cor),
+            nomePasta(l.pasta) && `pasta ${nomePasta(l.pasta)}`,
+            `concluído em ${dataHora(l.concluidoEm)}`,
+          ].filter(Boolean).map(esc).join(" · ")}</span>
+          ${l.descricao ? `<p class="hist-desc">${esc(l.descricao)}</p>` : ""}
+          ${(l.fontes || []).length ? `<span class="lembrete-fontes">${l.fontes.map((f) => `<a class="fonte" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" title="${esc(f.url)}">${ic("link")} ${esc(nomeDaFonte(f))}</a>`).join("")}</span>` : ""}
+          ${(l.anexos || []).length ? `<span class="lembrete-anexos">${l.anexos.map((a) => `<button type="button" class="anexo" data-hist-anexo="${esc(a.id)}" data-de="${esc(l.id)}" title="Abrir ${esc(a.nome)}">${ic("clipe")} ${esc(a.nome)}</button>`).join("")}</span>` : ""}
+        </li>`).join("")}</ul>` : `<p class="vazio">Nenhum lembrete concluído em ${ano}.</p>`}
+    </div>`;
+}
+
 function paginaLixeira(el) {
   const l = itensNaLixeira();
   const linha = (titulo, meta, botoes) => `
@@ -1396,11 +1539,11 @@ function paginaLixeira(el) {
   const vazia = !l.pastas.length && !l.textos.length && !l.entradas.length;
   el.innerHTML = `
     <div class="pagina">
-      <div class="pagina-topo"><h1>🗑 Lixeira</h1></div>
+      <div class="pagina-topo"><h1>Lixeira</h1></div>
       <p class="dica">Os itens ficam aqui até você restaurar ou apagar definitivamente (pela setinha ▾).</p>
       ${vazia ? `<p class="vazio">A lixeira está vazia.</p>` : ""}
       ${secao("Cadernos", l.pastas.map((p) => linha(
-        `📓 ${esc(p.nome)}`,
+        `${ic("caderno")} ${esc(p.nome)}`,
         `${plural(estado.dados.textos.filter((t) => t.pastaId === p.id).length, "texto", "textos")} dentro · enviado ${esc(quando(p.naLixeira))}`,
         menuLixeira("pasta", p.id))))}
       ${secao("Textos", l.textos.map((t) => linha(
@@ -1408,7 +1551,7 @@ function paginaLixeira(el) {
         `do caderno ${esc(pastaPorId(t.pastaId)?.nome || "?")} · enviado ${esc(quando(t.naLixeira))}`,
         `<button class="botao pequeno" data-texto="${esc(t.id)}">Ver</button>${menuLixeira("texto", t.id)}`)))}
       ${secao("Entradas de texto contínuo", l.entradas.map(({ texto, entrada }) => linha(
-        `📔 Entrada de ${esc(dataCurta(entrada.data))}, ${esc(entrada.hora)}`,
+        `${ic("diario")} Entrada de ${esc(dataCurta(entrada.data))}, ${esc(entrada.hora)}`,
         `do texto contínuo “${esc(texto.titulo || "Sem título")}” · enviada ${esc(quando(entrada.naLixeira))}${textoDeHtml(entrada.corpo) ? ` · “${esc(textoDeHtml(entrada.corpo).slice(0, 60))}…”` : ""}`,
         menuLixeira("entrada", entrada.id, `data-diario="${esc(texto.id)}"`))))}
     </div>`;
@@ -1420,6 +1563,65 @@ function tocarTexto(t) {
   t.atualizadoEm = agora();
   marcarAlterado();
   renderizarPaineis();
+  const editado = $("#editado-texto");
+  if (editado && estado.textoAtual === t.id) editado.textContent = dataHora(t.atualizadoEm);
+}
+
+// Datas do texto, logo abaixo do título, no mesmo formato do PDF: os nomes
+// são fixos; no modo Escrever, os valores podem ser mudados (o "Editado em"
+// se atualiza sozinho a cada alteração).
+function datasNoTexto(t, escrever) {
+  if (!escrever) {
+    return `<div class="datas-doc">${datasDoTexto(t).map(([r, v]) => `<div><strong>${esc(r)}:</strong> ${esc(v)}</div>`).join("")}</div>`;
+  }
+  return `
+    <div class="datas-doc editavel">
+      ${t.tipo === "diario" ? "" : `
+      <div title="Quando o trabalho foi feito de fato (ex.: escrito à mão antes de passar para o caderno)">
+        <strong>Dia de execução:</strong>
+        <input type="date" id="execucao-texto" value="${esc(diaExecucao(t) || "")}" aria-label="Dia de execução">
+        <input type="time" id="execucao-hora" value="${esc(t.execucaoHora || "")}" aria-label="Hora de execução (opcional)" title="Hora (opcional)">
+      </div>`}
+      <div><strong>Criado em:</strong> <input type="datetime-local" id="criado-texto" value="${esc(paraDataHoraLocal(t.criadoEm))}" aria-label="Criado em"></div>
+      <div><strong>Editado em:</strong> <span id="editado-texto" title="Atualizado automaticamente a cada alteração">${esc(dataHora(t.atualizadoEm))}</span></div>
+    </div>`;
+}
+
+// Janela simples para escolher o caderno de destino. Devolve o id ou null.
+function escolherCaderno(atualId) {
+  return new Promise((ok) => {
+    const opcoes = [...pastasAtivas()];
+    const atual = pastaPorId(atualId);
+    if (atual && !opcoes.includes(atual)) opcoes.unshift(atual);
+    const dlg = document.createElement("dialog");
+    dlg.className = "dialogo-mover";
+    dlg.innerHTML = `
+      <form method="dialog">
+        <h2>Mover para outro caderno</h2>
+        <label>Caderno<select name="pasta">${opcoes.map((p) => `<option value="${esc(p.id)}" ${p.id === atualId ? "selected" : ""}>${esc(p.nome)}${arquivada(p) ? ` (histórico ${p.ano})` : ""}</option>`).join("")}</select></label>
+        <div class="acoes">
+          <button class="botao" value="cancelar">Cancelar</button>
+          <button class="botao primario" value="mover">Mover</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    dlg.addEventListener("close", () => {
+      const id = dlg.returnValue === "mover" ? dlg.querySelector("select").value : null;
+      dlg.remove();
+      ok(id && id !== atualId ? id : null);
+    });
+    dlg.showModal();
+  });
+}
+
+async function moverTexto(t) {
+  const id = await escolherCaderno(t.pastaId);
+  if (!id || !pastaPorId(id)) return;
+  t.pastaId = id;
+  estado.pastaAtual = id;
+  tocarTexto(t);
+  renderizarPrincipal();
+  avisar(`Movido para “${pastaPorId(id).nome}”.`);
 }
 
 function paginaTexto(el) {
@@ -1429,7 +1631,6 @@ function paginaTexto(el) {
   const modo = naLixeira ? "ler" : estado.modo;
   const escrever = modo === "escrever";
   const origem = naLixeira ? "Lixeira" : pastaPorId(t.pastaId)?.nome || "Voltar";
-  const opcoesPasta = pastasAtivas().map((p) => `<option value="${esc(p.id)}" ${p.id === t.pastaId ? "selected" : ""}>${esc(p.nome)}</option>`).join("");
 
   el.innerHTML = `
     <div class="pagina pagina-texto" data-modo="${modo}">
@@ -1450,20 +1651,17 @@ function paginaTexto(el) {
         </div>
         ${naLixeira
           ? menuLixeira("texto", t.id)
-          : menuAcoes("editar-texto", "texto-lixeira")}
+          : menuOpcoes([
+            { rotulo: "Editar", atributos: `data-acao="editar-texto"` },
+            { rotulo: "Mover para outro caderno", atributos: `data-acao="mover-texto"` },
+            { rotulo: "Lixeira", atributos: `data-acao="texto-lixeira"`, perigo: true },
+          ])}
       </div>
       ${naLixeira ? `<p class="aviso-lixeira">Este texto está na lixeira desde ${esc(quando(t.naLixeira))}. Restaure para voltar a editar.</p>` : ""}
       ${escrever ? `<div id="barra-formatacao"></div>` : ""}
       <div class="folha">
         <input class="titulo-texto documento" id="titulo-texto" value="${esc(t.titulo)}" placeholder="Título" ${escrever ? "" : "readonly"}>
-        <div class="meta-texto" ${escrever ? "" : "hidden"}>
-          <label>📓 <select id="mover-texto" ${naLixeira ? "disabled" : ""}>${opcoesPasta}</select></label>
-          <span>${t.tipo === "diario" ? "📔 Texto contínuo" : "📄 Texto pontual"}</span>
-          ${t.tipo === "diario" ? "" : `<label title="Quando o trabalho foi feito de fato (ex.: escrito à mão antes de passar para o caderno)">🗓 dia de execução <input type="date" id="execucao-texto" value="${esc(diaExecucao(t) || "")}" ${naLixeira ? "disabled" : ""}></label>`}
-          <span>criado ${esc(quando(t.criadoEm))}</span>
-          <span>editado ${esc(quando(t.atualizadoEm))}</span>
-        </div>
-        ${escrever ? "" : `<p class="datas-leitura">${datasDoTexto(t).map(([r, v]) => `<span><strong>${esc(r)}:</strong> ${esc(v)}</span>`).join("")}</p>`}
+        ${datasNoTexto(t, escrever)}
         ${t.tipo === "diario" ? (escrever ? `
           <details class="descricao" ${t.corpo ? "open" : ""}>
             <summary>Sobre</summary>
@@ -1490,11 +1688,15 @@ function paginaTexto(el) {
     t.execucao = e.target.value;
     tocarTexto(t);
   });
-  $("#mover-texto").addEventListener("change", (e) => {
-    t.pastaId = e.target.value;
-    estado.pastaAtual = t.pastaId;
+  $("#execucao-hora")?.addEventListener("change", (e) => {
+    t.execucaoHora = e.target.value || null;
     tocarTexto(t);
-    $("[data-acao='voltar']").textContent = `← ${pastaPorId(t.pastaId).nome}`;
+  });
+  $("#criado-texto")?.addEventListener("change", (e) => {
+    const d = new Date(e.target.value);
+    if (!e.target.value || Number.isNaN(d.getTime())) { e.target.value = paraDataHoraLocal(t.criadoEm); return; }
+    t.criadoEm = d.toISOString();
+    tocarTexto(t);
   });
 
   montarEditor($("#corpo-texto"), {
@@ -1756,7 +1958,7 @@ function restaurarEntrada(diarioId, entradaId) {
 
 function criarPasta(nome) {
   const t = agora();
-  const p = { id: novoId("pasta"), nome, criadoEm: t, atualizadoEm: t };
+  const p = { id: novoId("pasta"), nome, ano: anoAtual(), criadoEm: t, atualizadoEm: t };
   estado.dados.pastas.push(p);
   marcarAlterado();
   return p;
@@ -1772,9 +1974,9 @@ async function exportar(formato) {
   const t = textoPorId(estado.textoAtual);
   if (!t) return;
   try {
-    if (formato === "pdf") exportarPdf(t);
+    if (formato === "pdf") await exportarPdf(t, urlDaImagem);
     else if (formato === "txt") exportarTxt(t);
-    else await exportarDocx(t);
+    else await exportarDocx(t, urlDaImagem);
   } catch (e) {
     alert(`Não foi possível exportar: ${e.message}`);
   }
@@ -1788,10 +1990,19 @@ let timerBusca = null;
 let timerRolagem = null;
 
 function configurarApp() {
-  configurarArquivos({ anexar: anexarNoTexto, abrir: abrirAnexo });
+  configurarArquivos({ anexar: anexarNoTexto, abrir: abrirAnexo, imagem: urlDaImagem });
+  aplicarIcones();
   $("#ir-inicio").addEventListener("click", abrirInicio);
   $("#voltar-inicio").addEventListener("click", abrirInicio);
   $("#abrir-lixeira").addEventListener("click", abrirLixeira);
+  $("#abrir-historico").addEventListener("click", () => abrirHistorico());
+  // Aba aberta na virada do ano: confere a cada hora.
+  setInterval(() => {
+    if (!estado.dados || !virarAno(estado.dados)) return;
+    marcarAlterado();
+    renderizarPaineis();
+    if (estado.pagina !== "texto") renderizarPrincipal();
+  }, 60 * 60 * 1000);
   $("#nova-pasta").addEventListener("click", novaPasta);
   $("#salvar").addEventListener("click", () => salvar());
   $("#abrir-gaveta").addEventListener("click", () => ($("#app").classList.contains("gaveta-aberta") ? fecharGaveta() : abrirGaveta()));
@@ -1855,12 +2066,14 @@ function configurarApp() {
       case "voltar": return voltar();
       case "nova-pasta": return novaPasta();
       case "abrir-lixeira": return abrirLixeira();
+      case "abrir-historico": return abrirHistorico();
       case "novo-texto": return novoTexto("texto");
       case "novo-diario": return novoTexto("diario");
       case "nova-entrada": return novaEntrada(t);
       case "texto-lixeira": return textoParaLixeira(t);
       case "pasta-lixeira": return pastaParaLixeira(pastaPorId(estado.pastaAtual));
       case "editar-texto": return editarTexto();
+      case "mover-texto": return moverTexto(t);
       case "renomear-pasta": {
         const p = pastaPorId(estado.pastaAtual);
         const nome = prompt("Novo nome do caderno:", p.nome);
@@ -1873,6 +2086,21 @@ function configurarApp() {
       }
     }
     if (d.pasta) return abrirPasta(d.pasta);
+    if (d.ano) return abrirHistorico(Number(d.ano));
+    if (d.histAnexo) {
+      const a = estado.dados.lembretes.find((x) => x.id === d.de)?.anexos?.find((x) => x.id === d.histAnexo);
+      if (a) abrirAnexo(a);
+      return;
+    }
+    if (d.histReabrir) {
+      const l = estado.dados.lembretes.find((x) => x.id === d.histReabrir);
+      if (!l) return;
+      l.concluidoEm = null;
+      l.atualizadoEm = agora();
+      marcarAlterado();
+      renderizarPrincipal();
+      return avisar(`“${l.texto}” voltou para os lembretes pendentes.`);
+    }
     if (d.info) {
       if (!infoAberta.delete(d.info)) infoAberta.add(d.info);
       const rolagem = $("#principal").scrollTop;
@@ -1983,7 +2211,7 @@ function configurarTelasDeEntrada() {
   // Código de recuperação
   $("#codigo-ok").addEventListener("change", (e) => { $("#codigo-continuar").disabled = !e.target.checked; });
   $("#codigo-copiar").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText($("#codigo-valor").textContent); $("#codigo-copiar").textContent = "Copiado ✓"; } catch {}
+    try { await navigator.clipboard.writeText($("#codigo-valor").textContent); $("#codigo-copiar").textContent = "Copiado"; } catch {}
   });
   $("#codigo-baixar").addEventListener("click", () => {
     const texto = `Código de recuperação do Caderno (gerado em ${new Date().toLocaleString("pt-BR")}):\n\n${$("#codigo-valor").textContent}\n\nUse em "Esqueci a senha" para definir uma nova senha.\n`;

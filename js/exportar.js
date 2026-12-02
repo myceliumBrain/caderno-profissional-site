@@ -1,7 +1,7 @@
 // Exportar um texto (ou um diário inteiro) como PDF, Word (.docx) ou .txt.
 
 import { esc, dataLonga, nomeDeArquivo, baixarArquivo, agora, datasDoTexto } from "./util.js";
-import { gruposDeNotas, desenharNotas } from "./editor.js";
+import { gruposDeNotas, desenharNotas, ehImagem, larguraDe } from "./editor.js";
 
 // Nota que cobre várias linhas: nas exportações em texto (.txt e Word), o
 // texto da nota vai uma vez só, depois do último pedaço.
@@ -23,6 +23,22 @@ function montar(texto) {
   return { titulo: texto.titulo || "Sem título", html, datas: datasDoTexto(texto) };
 }
 
+const refDe = (span) => ({
+  hash: span.dataset.arquivo, nome: span.dataset.nome || "imagem",
+  tipo: span.dataset.tipo || "application/octet-stream", tamanho: Number(span.dataset.tamanho) || 0,
+});
+const imagensDe = (raiz) => [...raiz.querySelectorAll("span.arquivo[data-arquivo]")].filter((a) => ehImagem(a.dataset.tipo));
+
+// Carrega as imagens do texto (endereços locais blob:). Sem conexão, a imagem
+// vira "[imagem: nome]".
+async function urlsDasImagens(raiz, carregar) {
+  const mapa = new Map();
+  await Promise.all(imagensDe(raiz).map(async (a) => {
+    try { mapa.set(a, await carregar(refDe(a))); } catch { /* fica como etiqueta */ }
+  }));
+  return mapa;
+}
+
 const CSS_IMPRESSAO = `
   @page { size: A4; margin: 2.5cm 2cm; }
   body { font: 12pt/1.5 "Times New Roman", Times, serif; color: #000; margin: 0; }
@@ -35,9 +51,12 @@ const CSS_IMPRESSAO = `
   table { border-collapse: collapse; margin: .6em 0 1em; width: 100%; }
   th, td { border: 1px solid #000; padding: 3pt 6pt; text-align: left; vertical-align: top; }
   th { background: #eee; }
-  ul.tarefas { list-style: none; padding-left: 1.2em; }
-  ul.tarefas li::before { content: "☐  "; }
-  ul.tarefas li[data-feito="true"]::before { content: "☑  "; }
+  ul.tarefas { list-style: none; padding-left: 1.6em; }
+  ul.tarefas li { position: relative; }
+  ul.tarefas li::before { content: ""; position: absolute; left: -1.4em; top: .3em; width: .8em; height: .8em; border: 1px solid #000; }
+  ul.tarefas li[data-feito="true"]::after { content: ""; position: absolute; left: -1.14em; top: .38em; width: .25em; height: .5em; border: solid #000; border-width: 0 1.5pt 1.5pt 0; transform: rotate(45deg); }
+  span.imagem { display: inline-block; max-width: 100%; vertical-align: bottom; margin: .2em 0; }
+  span.imagem img { display: block; width: 100%; height: auto; }
   .rodape { margin-top: 2em; font-size: 9pt; color: #555; }
   .datas { margin: -.6em 0 1.4em; font-size: 10pt; color: #333; line-height: 1.45; }
   blockquote { margin: .8em 0; padding: .1em 1em; border-left: 2px solid #999; }
@@ -54,8 +73,24 @@ const CSS_IMPRESSAO = `
 
 // PDF: abre a janela de impressão só com o documento ("Salvar como PDF").
 // O texto do PDF fica selecionável e pesquisável.
-export function exportarPdf(texto) {
-  const { titulo, html, datas } = montar(texto);
+export async function exportarPdf(texto, carregarImagem) {
+  const { titulo, html: bruto, datas } = montar(texto);
+  const div = document.createElement("div");
+  div.innerHTML = bruto;
+  if (carregarImagem) {
+    const urls = await urlsDasImagens(div, carregarImagem);
+    for (const [a, url] of urls) {
+      const fig = document.createElement("span");
+      fig.className = "imagem";
+      fig.style.width = `${larguraDe(a)}%`;
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = a.dataset.nome || "imagem";
+      fig.appendChild(img);
+      a.replaceWith(fig);
+    }
+  }
+  const html = div.innerHTML;
   const iframe = document.createElement("iframe");
   // Mesma largura da área útil da folha A4, para as notas da margem ficarem
   // na altura certa (fora da tela).
@@ -66,6 +101,8 @@ export function exportarPdf(texto) {
   doc.write(`<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(nomeDeArquivo(titulo))}</title><style>${CSS_IMPRESSAO}</style></head>
     <body><h1>${esc(titulo)}</h1><p class="datas">${datas.map(([r, v]) => `<strong>${esc(r)}:</strong> ${esc(v)}`).join("<br>")}</p><div class="rt-moldura"><div class="rt">${html}</div><div class="rt-notas"></div></div><p class="rodape">Exportado em ${esc(new Date().toLocaleString("pt-BR"))}</p></body></html>`);
   doc.close();
+  // Espera as imagens carregarem antes de imprimir.
+  await Promise.all([...doc.images].map((img) => (img.complete ? null : new Promise((ok) => { img.onload = img.onerror = ok; }))));
   setTimeout(() => {
     desenharNotas(doc.querySelector(".rt"), doc.querySelector(".rt-notas"));
     iframe.contentWindow.focus();
@@ -86,7 +123,7 @@ function paraTexto(no) {
   switch (tag) {
     case "BR": return "\n";
     case "SPAN":
-      if (no.classList.contains("arquivo")) return `[anexo: ${no.dataset.nome || "arquivo"}]`;
+      if (no.classList.contains("arquivo")) return `[${ehImagem(no.dataset.tipo) ? "imagem" : "anexo"}: ${no.dataset.nome || "arquivo"}]`;
       return no.dataset.fimNota ? `${dentro()} [${no.dataset.nota}]` : dentro();
     case "A": {
       const t = dentro();
@@ -144,12 +181,36 @@ function carregarDocx() {
   });
 }
 
-export async function exportarDocx(texto) {
+// Imagem para o Word: redesenhada em PNG (o gerador grava tudo como .png),
+// no máximo 1600 px de largura.
+async function pngDaImagem(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const escala = Math.min(1, 1600 / (img.naturalWidth || 1));
+  const w = Math.max(1, Math.round(img.naturalWidth * escala));
+  const h = Math.max(1, Math.round(img.naturalHeight * escala));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  c.getContext("2d").drawImage(img, 0, 0, w, h);
+  const blob = await new Promise((ok) => c.toBlob(ok, "image/png"));
+  return { dados: new Uint8Array(await blob.arrayBuffer()), w, h };
+}
+
+export async function exportarDocx(texto, carregarImagem) {
   const D = await carregarDocx();
   const { titulo, html, datas } = montar(texto);
   const div = document.createElement("div");
   div.innerHTML = html;
   marcarFimDasNotas(div);
+  const imagens = new Map();
+  if (carregarImagem) {
+    for (const [a, url] of await urlsDasImagens(div, carregarImagem)) {
+      try { imagens.set(a, await pngDaImagem(url)); } catch { /* fica como etiqueta */ }
+    }
+  }
+  const LARGURA_UTIL_PX = 642; // A4 com 2 cm de margem dos lados, a 96 dpi
   let listasNumeradas = 0;
 
   const alinhamento = (el) => ({
@@ -177,7 +238,12 @@ export async function exportarDocx(texto) {
     if (tag === "SUP") g.sup = true;
     if (tag === "SUB") g.sub = true;
     if (tag === "SPAN" && no.classList.contains("arquivo")) {
-      return [new D.TextRun({ text: `[anexo: ${no.dataset.nome || "arquivo"}]`, italics: true, color: "444444" })];
+      const im = imagens.get(no);
+      if (im) {
+        const w = Math.round((LARGURA_UTIL_PX * larguraDe(no)) / 100);
+        return [new D.ImageRun({ data: im.dados, transformation: { width: w, height: Math.round((w * im.h) / im.w) } })];
+      }
+      return [new D.TextRun({ text: `[${ehImagem(no.dataset.tipo) ? "imagem" : "anexo"}: ${no.dataset.nome || "arquivo"}]`, italics: true, color: "444444" })];
     }
     if (tag === "A" && /^https?:\/\//i.test(no.getAttribute("href") || "")) {
       g.link = true;

@@ -19,8 +19,13 @@ recuperação), os arquivos são ilegíveis.
 - **Cadernos** em cartões grandes na tela inicial (“Meus cadernos”); dentro deles, dois tipos de texto:
   - **Texto pontual**: um documento único (ex.: um protocolo), com **dia de execução**
     (quando foi feito de fato, ex.: escrito à mão e passado para o caderno dias
-    depois) além de criado e editado. As três datas vão no modo Ler e nas
-    exportações (PDF, Word, .txt).
+    depois; hora opcional) além de criado e editado.
+  - As datas aparecem **no próprio texto**, logo abaixo do título, do mesmo jeito
+    que saem no PDF: “Dia de execução”, “Criado em” e “Editado em”. Os nomes são
+    fixos; no modo Escrever, os valores podem ser mudados (o “Editado em” se
+    atualiza sozinho). Vão também no modo Ler e nas exportações (PDF, Word, .txt).
+  - Mover um texto para outro caderno: setinha ▾ ao lado de Exportar → “Mover
+    para outro caderno”.
   - **Texto contínuo**: um “Sobre” opcional + **entradas com data e hora**,
     numeradas. Cada entrada é uma página (setinhas ‹ › ou a lista para pular);
     nas exportações, tudo continua em texto corrido. Na lista do caderno
@@ -31,16 +36,16 @@ recuperação), os arquivos são ilegíveis.
 - **Editor visual** (Escrever / Ler) com barra de formatação: negrito, itálico,
   sublinhado, subtítulo, texto pequeno, sub/sobrescrito, listas, lista de
   **passos** com caixinha (marcável também no modo Ler, útil na bancada),
-  tabelas (com linha acima/abaixo e coluna à esquerda/direita), **notas na margem** (✱ Nota: um “*” ou “2x” ao lado das palavras selecionadas), **caixa com bordas** para comentários (▭ Caixa), **links** (🔗 Link: selecione o texto ou só clique para inserir; no modo Ler o clique abre o site, no Escrever é Ctrl+clique), **arquivos no meio do texto** (📎 Arquivo: o PDF de um artigo, uma foto… entram onde está o cursor, como uma etiqueta que abre com um clique; até 25 MB cada), alinhamento e limpar formatação. Textos em Times New Roman; a
-  interface em Lexend. Tema claro ou escuro (⚙ → Aparência). Ao colar de Word/PDF/sites, a formatação estranha é limpa.
+  tabelas (com linha acima/abaixo e coluna à esquerda/direita), **notas na margem** (Nota: um “*” ou “2x” ao lado das palavras selecionadas), **caixa com bordas** para comentários (Caixa), **links** (Link: selecione o texto ou só clique para inserir; no modo Ler o clique abre o site, no Escrever é Ctrl+clique), **arquivos e imagens no meio do texto** (Arquivo / imagem: entram onde está o cursor, até 25 MB cada; **fotos e imagens aparecem no próprio texto** e, no modo Escrever, o tamanho muda arrastando a alça no canto inferior direito; duplo clique abre o original; PDFs e outros arquivos viram uma etiqueta que abre com um clique; as imagens saem no PDF e no Word com o mesmo tamanho), alinhamento e limpar formatação. Textos em Times New Roman; a
+  interface em Lexend, com ícones desenhados (sem emojis, que viram quadradinhos em alguns navegadores). Tema claro ou escuro (Configurações → Aparência). Ao colar de Word/PDF/sites, a formatação estranha é limpa.
 - **Painéis laterais recolhíveis**: cadernos e lista de textos (esta começa recolhida).
 - **Lembretes** na página inicial, ao lado dos cadernos. O **+** oferece
   *Criar pasta* ou *Criar lembrete*: pastas (ex.: “Laboratório”, “Casa”) abrem
   dentro do próprio quadro e guardam seus lembretes. Cada lembrete tem
-  **título, descrição, cor** (🔴 Prioritário, 🔵 Intelectual, 🟢 Rotina,
-  🟡 Social), **previsão de conclusão**, **data limite**, **fontes** (links de
+  **título, descrição, cor** (vermelho Prioritário, azul Intelectual, verde Rotina,
+  amarelo Social), **previsão de conclusão**, **data limite**, **fontes** (links de
   sites/artigos, com nome opcional, separados da descrição) e **anexos** (fotos,
-  PDFs, qualquer arquivo até 25 MB, em `data/arquivos/`). O ✎ edita
+  PDFs, qualquer arquivo até 25 MB, em `data/arquivos/`). O lápis edita
   tudo isso. Marcar como feito leva para “Concluídos”; só ali dá para excluir
   de vez, e aí os anexos também são apagados do repositório (o mesmo vale ao
   excluir uma pasta) — veja “Arquivos anexados” abaixo.
@@ -50,6 +55,13 @@ recuperação), os arquivos são ilegíveis.
   - Abaixo dos lembretes há um **calendário** do mês, como uma agenda: cada
     lembrete aparece no dia da previsão (fundo claro) e no da data limite (cor
     cheia). Clicar num dia lista o que está marcado nele.
+- **Histórico (um por ano)**: na virada do ano, cada caderno do ano anterior vai
+  para **Histórico → <ano>** (ex.: “Registros do laboratório” de 2026 vai para
+  Histórico → 2026 quando chega 2027). Ele continua acessível e editável, só sai da
+  entrada principal, onde surge um caderno novo e vazio com o mesmo nome para o ano
+  novo. Os **lembretes concluídos** num ano também vão para o histórico daquele
+  ano (dá para reabri-los de lá). O Histórico fica no painel de cadernos e na
+  página inicial, ao lado da Lixeira.
 - **Lixeira**: cadernos, textos e entradas vão para a Lixeira (depois de “Novo
   caderno”). Lá, a setinha ▾ de cada item permite **Restaurar** ou **Apagar
   definitivamente** (sempre com um aviso de confirmação; apagar um caderno
@@ -111,7 +123,7 @@ textos. Rode `git pull` antes de mexer nos arquivos locais, para não
 sobrescrever o que o site gravou.
 
 Os tokens fine-grained expiram. Quando isso acontecer, o status mostra o erro.
-Gere um token novo e cole em ⚙ Configurações → Token do GitHub.
+Gere um token novo e cole em Configurações → Token do GitHub.
 
 Para usar outro repositório, mude `js/config.js`.
 
@@ -122,7 +134,8 @@ index.html            telas (criação, código, login, recuperação, app)
 css/style.css         visual (tema claro ou escuro, Lexend + Times New Roman, celular)
 js/config.js          repositório (dono, nome, branch, caminhos)
 js/app.js             interface: telas de acesso, cadernos, lixeira, textos contínuos, lembretes, configurações
-js/editor.js          editor visual e barra de formatação
+js/editor.js          editor visual e barra de formatação (imagens no texto, com alça de tamanho)
+js/icones.js          ícones em SVG (no lugar de emojis)
 js/exportar.js        exportar em PDF, DOCX e TXT
 js/rascunho.js        cópia local cifrada e posição onde você parou
 js/util.js            funções pequenas (datas, textos, download)
@@ -164,10 +177,12 @@ Mesma arquitetura que o próprio Git usa para guardar seus objetos:
 
 ```json
 {
-  "pastas": [{ "id": "pasta-…", "nome": "Protocolos do laboratório", "criadoEm": "…", "atualizadoEm": "…" }],
+  "pastas": [{ "id": "pasta-…", "nome": "Protocolos do laboratório", "ano": 2026,
+               "sucessor": "pasta-…-2027 (o caderno do ano seguinte, depois da virada)",
+               "criadoEm": "…", "atualizadoEm": "…" }],
   "textos": [{
     "id": "texto-…", "pastaId": "pasta-…", "tipo": "texto | diario",
-    "formato": "html", "titulo": "Extração de DNA", "corpo": "<h3>Passos</h3><ul class=\"tarefas\">…",
+    "formato": "html", "titulo": "Extração de DNA", "execucao": "2026-11-30", "execucaoHora": "22:40", "corpo": "<h3>Passos</h3><ul class=\"tarefas\">…",
     "entradas": [{ "id": "entrada-…", "data": "2026-11-25", "hora": "14:32", "corpo": "<p>…</p>",
                    "naLixeira": null, "criadoEm": "…", "atualizadoEm": "…" }],
     "naLixeira": "data em que foi para a lixeira (ou ausente)",
